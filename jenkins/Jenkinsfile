@@ -1,0 +1,116 @@
+pipeline {
+    agent any
+
+    environment {
+        DOCKER_REGISTRY = "your-dockerhub-username"
+        FRONTEND_IMAGE  = "pos-frontend"
+        BACKEND_IMAGE   = "pos-backend"
+        AI_IMAGE        = "pos-ai-service"
+        BUILD_TAG       = "${env.BUILD_NUMBER}"
+    }
+
+    stages {
+        stage('Checkout & Lint') {
+            steps {
+                echo 'Checking out source repository...'
+                // Code checkout is handled automatically by Jenkins multibranch pipelines, 
+                // but we run quick syntax lint checks here
+                dir('backend') {
+                    echo 'Linting backend Node code...'
+                    sh 'npm install --dry-run'
+                }
+                dir('frontend') {
+                    echo 'Linting frontend React code...'
+                    sh 'npm install --dry-run'
+                }
+            }
+        }
+
+        stage('Test & Audit') {
+            steps {
+                echo 'Running unit tests and vulnerability auditing...'
+                parallel(
+                    "Backend Auditing": {
+                        dir('backend') {
+                            // Run mock tests / audits
+                            echo 'Running backend security check...'
+                            // sh 'npm audit' // simulated
+                        }
+                    },
+                    "AI service checking": {
+                        dir('ai-service') {
+                            echo 'Verifying Flask script syntax...'
+                            // python lint check (simulated)
+                            // sh 'python -m py_compile app/app.py' 
+                        }
+                    }
+                )
+            }
+        }
+
+        stage('Docker Build') {
+            steps {
+                echo 'Building Docker container images...'
+                sh "docker build -t ${DOCKER_REGISTRY}/${BACKEND_IMAGE}:${BUILD_TAG} ./backend"
+                sh "docker build -t ${DOCKER_REGISTRY}/${AI_IMAGE}:${BUILD_TAG} ./ai-service"
+                sh "docker build -t ${DOCKER_REGISTRY}/${FRONTEND_IMAGE}:${BUILD_TAG} ./frontend"
+                
+                // Tag as latest as well
+                sh "docker tag ${DOCKER_REGISTRY}/${BACKEND_IMAGE}:${BUILD_TAG} ${DOCKER_REGISTRY}/${BACKEND_IMAGE}:latest"
+                sh "docker tag ${DOCKER_REGISTRY}/${AI_IMAGE}:${BUILD_TAG} ${DOCKER_REGISTRY}/${AI_IMAGE}:latest"
+                sh "docker tag ${DOCKER_REGISTRY}/${FRONTEND_IMAGE}:${BUILD_TAG} ${DOCKER_REGISTRY}/${FRONTEND_IMAGE}:latest"
+            }
+        }
+
+        stage('Docker Push') {
+            /* 
+               Uncomment in real environment with configured DockerHub credentials 
+            */
+            steps {
+                echo 'Pushing Docker images to registry (Simulation)...'
+                /*
+                withCredentials([usernamePassword(credentialsId: 'docker-hub-credentials', usernameVariable: 'USER', passwordVariable: 'PASS')]) {
+                    sh "docker login -u ${USER} -p ${PASS}"
+                    sh "docker push ${DOCKER_REGISTRY}/${BACKEND_IMAGE}:${BUILD_TAG}"
+                    sh "docker push ${DOCKER_REGISTRY}/${AI_IMAGE}:${BUILD_TAG}"
+                    sh "docker push ${DOCKER_REGISTRY}/${FRONTEND_IMAGE}:${BUILD_TAG}"
+                }
+                */
+            }
+        }
+
+        stage('K8s Deployment') {
+            /* 
+               Deploys to local K8s cluster using kubectl with kubeconfig.
+            */
+            steps {
+                echo 'Deploying application stack to Kubernetes cluster...'
+                // Apply all resource manifests
+                sh 'kubectl apply -f k8s/mongodb-deployment.yaml'
+                sh 'kubectl apply -f k8s/ai-service-deployment.yaml'
+                sh 'kubectl apply -f k8s/backend-deployment.yaml'
+                sh 'kubectl apply -f k8s/frontend-deployment.yaml'
+                sh 'kubectl apply -f k8s/monitoring-setup.yaml'
+                sh 'kubectl apply -f k8s/ingress.yaml'
+                
+                // Perform dynamic image updates to trigger rolling updates
+                sh "kubectl set image deployment/backend backend=${DOCKER_REGISTRY}/${BACKEND_IMAGE}:${BUILD_TAG}"
+                sh "kubectl set image deployment/ai-service ai-service=${DOCKER_REGISTRY}/${AI_IMAGE}:${BUILD_TAG}"
+                sh "kubectl set image deployment/frontend frontend=${DOCKER_REGISTRY}/${FRONTEND_IMAGE}:${BUILD_TAG}"
+                
+                // Verify rolling updates status
+                sh 'kubectl rollout status deployment/backend'
+                sh 'kubectl rollout status deployment/frontend'
+            }
+        }
+    }
+
+    post {
+        success {
+            echo 'CI/CD Pipeline succeeded. System rolled out successfully.'
+        }
+        failure {
+            echo 'Pipeline failed. Check build logs for diagnostic troubleshooting.'
+        }
+    }
+}

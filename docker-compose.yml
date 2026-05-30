@@ -1,0 +1,74 @@
+version: '3.8'
+
+services:
+  mongodb:
+    image: mongo:6.0
+    container_name: pos-mongodb
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    networks:
+      - pos-network
+
+  backend:
+    build: ./backend
+    container_name: pos-backend
+    ports:
+      - "5000:5000"
+    environment:
+      - PORT=5000
+      - MONGO_URI=mongodb://mongodb:27017/pos
+      - AI_SERVICE_URL=http://ai-service:8000
+    depends_on:
+      - mongodb
+    networks:
+      - pos-network
+
+  ai-service:
+    build: ./ai-service
+    container_name: pos-ai-service
+    ports:
+      - "8000:8000"
+    networks:
+      - pos-network
+
+  frontend:
+    build: ./frontend
+    container_name: pos-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+      - ai-service
+    networks:
+      - pos-network
+
+  prometheus:
+    image: prom/prometheus:v2.45.0
+    container_name: pos-prometheus
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+    ports:
+      - "9090:9090"
+    networks:
+      - pos-network
+
+  grafana:
+    image: grafana/grafana:10.0.0
+    container_name: pos-grafana
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    depends_on:
+      - prometheus
+    networks:
+      - pos-network
+
+volumes:
+  mongo-data:
+
+networks:
+  pos-network:
+    driver: bridge
